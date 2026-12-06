@@ -29,9 +29,27 @@
   <table id="keys">
     <thead><tr>
       <th>缓存键</th><th>轮次</th><th>状态</th><th>SHA-256</th>
-      <th>未命中原因</th><th>更新时间</th><th>下载</th>
+      <th>未命中原因</th><th>隔离原因与说明</th><th>更新时间</th><th>下载</th>
     </tr></thead>
-    <tbody></tbody>
+    <tbody>
+    {% for k in keys %}
+      <tr>
+        <td><code>{{ k.cache_key }}</code></td>
+        <td>{{ k.round }}</td>
+        <td class="{{ 'ok' if k.state == 'available' else ('bad' if k.state == 'quarantined' else 'wait') }}">{{ k.state }}</td>
+        <td>{{ (k.digest[:16] + '…') if k.digest else '—' }}</td>
+        <td>{{ k.miss_reason or '—' }}</td>
+        <td>
+          {% if k.state == 'quarantined' %}
+            <span class="bad">{% if k.quarantine_reason == 'all_copies_corrupt' %}现存副本全部损坏(实际 SHA-256 与登记值不符){% elif k.quarantine_reason == 'conflict' %}同轮摘要冲突{% else %}已隔离{% endif %}</span>
+            {% if k.quarantine_detail %}<br><small>{{ k.quarantine_detail }}</small>{% endif %}
+          {% else %}—{% endif %}
+        </td>
+        <td>{{ k.updated_at or '—' }}</td>
+        <td>{% if k.hit %}<a href="/download/{{ k.cache_key | urlencode }}">下载</a>{% else %}—{% endif %}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
   </table>
 </section>
 
@@ -71,6 +89,10 @@
 <script>
 const $ = id => document.getElementById(id);
 function say(x) { $("msg").textContent = typeof x === "string" ? x : JSON.stringify(x, null, 2); }
+function esc(s) {
+  return String(s ?? "").replace(/[&<>"']/g,
+    c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+}
 
 async function refresh() {
   const r = await fetch("/api/keys");
@@ -80,11 +102,20 @@ async function refresh() {
   for (const k of d.keys) {
     const cls = k.state === "available" ? "ok" : (k.state === "quarantined" ? "bad" : "wait");
     const dl = k.hit ? `<a href="/download/${encodeURIComponent(k.cache_key)}">下载</a>` : "—";
+    let why = "—";
+    if (k.state === "quarantined") {
+      const label = k.quarantine_reason === "all_copies_corrupt"
+        ? "现存副本全部损坏(实际 SHA-256 与登记值不符)"
+        : (k.quarantine_reason === "conflict" ? "同轮摘要冲突" : "已隔离");
+      why = `<span class="bad">${esc(label)}</span>` +
+            (k.quarantine_detail ? `<br><small>${esc(k.quarantine_detail)}</small>` : "");
+    }
     tb.insertAdjacentHTML("beforeend",
-      `<tr><td><code>${k.cache_key}</code></td><td>${k.round}</td>` +
+      `<tr><td><code>${esc(k.cache_key)}</code></td><td>${k.round}</td>` +
       `<td class="${cls}">${k.state}</td>` +
       `<td>${k.digest ? k.digest.slice(0, 16) + "…" : "—"}</td>` +
-      `<td>${k.miss_reason || "—"}</td><td>${k.updated_at || "—"}</td><td>${dl}</td></tr>`);
+      `<td>${esc(k.miss_reason || "—")}</td><td>${why}</td>` +
+      `<td>${esc(k.updated_at || "—")}</td><td>${dl}</td></tr>`);
   }
 }
 
