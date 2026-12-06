@@ -1,0 +1,14 @@
+services:
+  cache:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      # 维护者令牌,生产部署时务必覆盖
+      MAINTAINER_TOKEN: ${MAINTAINER_TOKEN:-dev-token}
+    volumes:
+      - cache-data:/data
+    restart: unless-stopped
+
+volumes:
+  cache-data:

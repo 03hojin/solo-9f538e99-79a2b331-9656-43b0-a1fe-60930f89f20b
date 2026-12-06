@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>共享构建缓存</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 2rem; color: #222; }
+  h1 { font-size: 1.4rem; }
+  section { border: 1px solid #ccc; border-radius: 8px; padding: 1rem;
+            margin-bottom: 1rem; max-width: 960px; }
+  h2 { font-size: 1.05rem; margin-top: 0; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { border: 1px solid #ddd; padding: 4px 8px; font-size: .85rem;
+           text-align: left; }
+  th { background: #f4f4f4; }
+  input, button { font-size: .9rem; padding: 3px 6px; margin: 2px 0; }
+  .ok { color: #0a7a0a; font-weight: 600; }
+  .bad { color: #b00020; font-weight: 600; }
+  .wait { color: #a06a00; font-weight: 600; }
+  code { background: #f4f4f4; padding: 1px 4px; border-radius: 4px; }
+  #msg { white-space: pre-wrap; font-size: .85rem; }
+</style>
+</head>
+<body>
+<h1>共享构建缓存 · CI 前端资源包</h1>
+
+<section>
+  <h2>缓存键状态</h2>
+  <table id="keys">
+    <thead><tr>
+      <th>缓存键</th><th>轮次</th><th>状态</th><th>SHA-256</th>
+      <th>未命中原因</th><th>更新时间</th><th>下载</th>
+    </tr></thead>
+    <tbody></tbody>
+  </table>
+</section>
+
+<section>
+  <h2>1. 领回执(工作器 + 缓存键)</h2>
+  <input id="c-worker" placeholder="worker_id,如 worker-a">
+  <input id="c-key" placeholder="cache_key,如 frontend-main">
+  <button onclick="claim()">领回执</button>
+</section>
+
+<section>
+  <h2>2. 凭回执交 ZIP 包</h2>
+  <input id="u-receipt" placeholder="回执 token" size="40">
+  <input id="u-file" type="file" accept=".zip,application/zip">
+  <button onclick="upload()">上传</button>
+</section>
+
+<section>
+  <h2>3. 按键查询(复验期间可限时等待)</h2>
+  <input id="q-key" placeholder="cache_key">
+  <input id="q-wait" type="number" min="0" max="30" value="0" style="width:5em"> 秒等待
+  <button onclick="queryKey()">查询</button>
+</section>
+
+<section>
+  <h2>4. 维护者:为隔离的键开一轮复验</h2>
+  <input id="r-key" placeholder="cache_key">
+  <input id="r-token" placeholder="维护者令牌" type="password">
+  <button onclick="reverify()">开启复验</button>
+</section>
+
+<section>
+  <h2>消息</h2>
+  <div id="msg">—</div>
+</section>
+
+<script>
+const $ = id => document.getElementById(id);
+function say(x) { $("msg").textContent = typeof x === "string" ? x : JSON.stringify(x, null, 2); }
+
+async function refresh() {
+  const r = await fetch("/api/keys");
+  const d = await r.json();
+  const tb = document.querySelector("#keys tbody");
+  tb.innerHTML = "";
+  for (const k of d.keys) {
+    const cls = k.state === "available" ? "ok" : (k.state === "quarantined" ? "bad" : "wait");
+    const dl = k.hit ? `<a href="/download/${encodeURIComponent(k.cache_key)}">下载</a>` : "—";
+    tb.insertAdjacentHTML("beforeend",
+      `<tr><td><code>${k.cache_key}</code></td><td>${k.round}</td>` +
+      `<td class="${cls}">${k.state}</td>` +
+      `<td>${k.digest ? k.digest.slice(0, 16) + "…" : "—"}</td>` +
+      `<td>${k.miss_reason || "—"}</td><td>${k.updated_at || "—"}</td><td>${dl}</td></tr>`);
+  }
+}
+
+async function claim() {
+  const r = await fetch("/api/receipts", {method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({worker_id: $("c-worker").value, cache_key: $("c-key").value})});
+  const d = await r.json();
+  say(d);
+  if (d.receipt) $("u-receipt").value = d.receipt;
+  refresh();
+}
+
+async function upload() {
+  const f = $("u-file").files[0];
+  const fd = new FormData();
+  fd.append("receipt", $("u-receipt").value);
+  fd.append("bundle", f);
+  const r = await fetch("/api/upload", {method: "POST", body: fd});
+  say(await r.json());
+  refresh();
+}
+
+async function queryKey() {
+  const k = $("q-key").value, w = $("q-wait").value || 0;
+  const r = await fetch(`/api/keys/${encodeURIComponent(k)}?wait=${w}`);
+  say(await r.json());
+}
+
+async function reverify() {
+  const r = await fetch(`/api/keys/${encodeURIComponent($("r-key").value)}/reverify`,
+    {method: "POST", headers: {"Content-Type": "application/json"},
+     body: JSON.stringify({token: $("r-token").value})});
+  say(await r.json());
+  refresh();
+}
+
+refresh();
+setInterval(refresh, 3000);
+</script>
+</body>
+</html>
